@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "astera-mcp-guard"
+name = "solstrel-mcp-guard"
 version = "1.0.0"
 description = "Zero-PyTorch 10-82 MB CPU prompt-injection & MCP tool-poisoning guards distilled via 64-d Platonic Security Consensus (Apache-2.0)"
 readme = "README.md"
@@ -17,9 +17,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Astera-Labs/astera-mcp-guard"
-Models = "https://huggingface.co/Astera-Labs"
-Demo = "https://huggingface.co/spaces/Astera-Labs/astera-mcp-guard-demo"
+Homepage = "https://github.com/Solstrel-Labs/solstrel-mcp-guard"
+Models = "https://huggingface.co/Solstrel-Labs"
+Demo = "https://huggingface.co/spaces/Solstrel-Labs/solstrel-mcp-guard-demo"
 
 [tool.setuptools]
 py-modules = ["astera_guard"]

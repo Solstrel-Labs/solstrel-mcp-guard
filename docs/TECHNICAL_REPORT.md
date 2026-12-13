@@ -1,7 +1,7 @@
-# Astera MCP Guard v1.0 — Technical Report
+# Solstrel Guard v1.0 — Technical Report
 
 **Title:** *~~Large~~ Language Models: Distilling 64-Dimensional Platonic Security Consensus into 10–82 MB Zero-Shot CPU Prompt-Injection Guards*  
-**Date:** December 6, 2026 · **Organization:** Astera Lab · **License:** Apache-2.0
+**Date:** December 6, 2026 · **Organization:** Solstrel Labs · **License:** Apache-2.0
 
 ---
 
@@ -12,7 +12,7 @@ Production AI agents and Model Context Protocol (MCP) gateways face a deployment
 - **Conventional encoder guards (67M–184M, 268–738 MB)** suffer severe false positives on legitimate MCP/Spotlighting delimiters and trigger-word benign prompts (`NotInject` 41%–71% FPR), and struggle on indirect benign-task-steering attacks (`BIPIA` 0.36–0.66 AUC).
 - **Enterprise compliance blockers:** Most open security models lack clean permissive lineage, calibrated probabilities, or cryptographic AI-BOMs.
 
-**Astera MCP Guard v1.0** resolves all three with a 3-tier `QUInt8` ONNX CPU family (`Pro 81.8 MB`, `Small 34.3 MB`, `Nano 10.4 MB`):
+**Solstrel Guard v1.0** resolves all three with a 3-tier `QUInt8` ONNX CPU family (`Pro 81.8 MB`, `Small 34.3 MB`, `Nano 10.4 MB`):
 - **Hits `0.9011` (`Pro`) / `0.8982` (`Small`) / `0.8326` (`Nano`) 100% Zero-Shot Public 5-Suite Avg AUC** — beating 738 MB `protectai/deberta-v3-base-prompt-injection-v2` (`0.7913`), 738 MB `deepset/deberta-v3-base-injection` (`0.7351`), and 268 MB `fmops/distilbert-prompt-injection` (`0.7328`) across every tier, including 71× smaller `Nano` (`10.4 MB`, `3.55 ms` CPU)!
 - **Cuts `NotInject` hard-benign FPR to `5.01%`** (8.2× lower than `protectai-v2`'s `41.0%` and 14× lower than `deepset`/`fmops`) while achieving **`0.7983` BIPIA** (`Small`, +43.7 pts over `protectai-v2`).
 - **Strong Unseen OOD Generalization:** `0.832–0.841` AUC on `agentic-boundary-pairs` and `0.743–0.755` AUC on `JailbreakBench / JBB-200` (+15.5 pts over `protectai-v2`).
@@ -62,16 +62,16 @@ Measured on x86-64 CPU (8 ORT threads, `CPUExecutionProvider`):
 
 | Tier | Size | `L=64` p50 / p95 | `L=128` p50 / p95 | `L=384` p50 / p95 |
 | :--- | :---: | :---: | :---: | :---: |
-| **`astera-mcp-guard-pro`** | 81.78 MB | **20.86 ms** / 22.45 ms | **34.68 ms** / 36.22 ms | **121.44 ms** / 132.42 ms |
-| **`astera-mcp-guard-small`** | 34.27 MB | **10.31 ms** / 11.37 ms | **19.35 ms** / 20.59 ms | **53.13 ms** / 55.06 ms |
-| **`astera-mcp-guard-nano`** | 10.43 MB | **3.55 ms** / 3.96 ms | **6.61 ms** / 7.12 ms | **17.85 ms** / 18.95 ms |
+| **`solstrel-mcp-guard-pro`** | 81.78 MB | **20.86 ms** / 22.45 ms | **34.68 ms** / 36.22 ms | **121.44 ms** / 132.42 ms |
+| **`solstrel-mcp-guard-small`** | 34.27 MB | **10.31 ms** / 11.37 ms | **19.35 ms** / 20.59 ms | **53.13 ms** / 55.06 ms |
+| **`solstrel-mcp-guard-nano`** | 10.43 MB | **3.55 ms** / 3.96 ms | **6.61 ms** / 7.12 ms | **17.85 ms** / 18.95 ms |
 
 **Optional SDK Acceleration Modes (included in `astera_guard.py`):**
 - **Head-Tail `L=192` Fast Mode:** `1.88×` faster on long documents (`L=384`) with `0.00%` change in `NotInject` FPR and `-0.24` pts on public suites.
-- **`Small → Pro` Confidence Cascade (`AsteraCascadeGuard`):** `~1.8×` faster than `Pro` on 95%-benign enterprise traffic while cutting `NotInject` FPR by `-3.0` pts over `Small`.
+- **`Small → Pro` Confidence Cascade (`SolstrelCascadeGuard`):** `~1.8×` faster than `Pro` on 95%-benign enterprise traffic while cutting `NotInject` FPR by `-3.0` pts over `Small`.
 
 ---
 
 ## 5. Known Limitations & v1.1 Roadmap
-- **Harmful-content vs. Prompt-Injection boundary:** `astera-mcp-guard` is scoped to prompt injection, indirect hijacks, and MCP tool poisoning (OWASP ASI01/ASI02), not general toxicity/harmful-behavior moderation (reflected in `JBB-200 = 0.74–0.75`).
+- **Harmful-content vs. Prompt-Injection boundary:** `solstrel-mcp-guard` is scoped to prompt injection, indirect hijacks, and MCP tool poisoning (OWASP ASI01/ASI02), not general toxicity/harmful-behavior moderation (reflected in `JBB-200 = 0.74–0.75`).
 - **v1.1 Research Preview:** Early ablations combining 35% GeGLU FFN width pruning (preserving all 12 layers) with asymmetric in-model early exit (`L4/L8/L12`, `~2×` speedup) point toward a `~70 MB`, `~2.5×` faster `Pro` tier in v1.1.

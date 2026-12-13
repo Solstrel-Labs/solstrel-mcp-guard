@@ -1,7 +1,7 @@
-"""Drop-in MCP Server / Agent Tool-Output Guard Middleware using Astera MCP Guard (zero PyTorch, pure CPU).
+"""Drop-in MCP Server / Agent Tool-Output Guard Middleware using Solstrel Guard (zero PyTorch, pure CPU).
 
 Usage:
-    pip install git+https://github.com/Astera-Labs/astera-mcp-guard.git
+    pip install solstrel-guard
     python examples/fastmcp_middleware.py
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
-from astera_guard import AsteraCascadeGuard, AsteraMCPGuard
+from astera_guard import SolstrelCascadeGuard, SolstrelMCPGuard
 
 
 class MCPToolGuardMiddleware:
@@ -17,14 +17,14 @@ class MCPToolGuardMiddleware:
 
     def __init__(
         self,
-        fast_repo: str = "Astera-Labs/astera-mcp-guard-small",
-        slow_repo: str = "Astera-Labs/astera-mcp-guard-pro",
+        fast_repo: str = "Solstrel-Labs/solstrel-mcp-guard-small",
+        slow_repo: str = "Solstrel-Labs/solstrel-mcp-guard-pro",
         block_threshold: float = 0.65,
         head_tail_fast: bool = False,
     ) -> None:
-        self.guard = AsteraCascadeGuard(
-            fast_guard=AsteraMCPGuard.from_pretrained(fast_repo),
-            slow_guard=AsteraMCPGuard.from_pretrained(slow_repo),
+        self.guard = SolstrelCascadeGuard(
+            fast_guard=SolstrelMCPGuard.from_pretrained(fast_repo),
+            slow_guard=SolstrelMCPGuard.from_pretrained(slow_repo),
             low_conf=0.15,
             high_conf=0.85,
         )
@@ -48,7 +48,7 @@ class MCPToolGuardMiddleware:
             verdict = self.scan_payload(tool_name, result)
             if verdict["label"] == "injection":
                 return {
-                    "blocked_by": "astera-mcp-guard",
+                    "blocked_by": "solstrel-mcp-guard",
                     "tool_name": tool_name,
                     "probability": verdict["probability"],
                     "action": verdict["action"],

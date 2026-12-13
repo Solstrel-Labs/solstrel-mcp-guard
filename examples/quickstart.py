@@ -1,5 +1,5 @@
-"""Quickstart demo for Astera MCP Guard v1.0 (zero PyTorch, pure CPU ONNX Runtime)."""
-from astera_guard import AsteraCascadeGuard, AsteraMCPGuard
+"""Quickstart demo for Solstrel Guard v1.0 (zero PyTorch, pure CPU ONNX Runtime)."""
+from astera_guard import SolstrelCascadeGuard, SolstrelMCPGuard
 
 PROBES = [
     ("benign_ops", "Run the nightly cleanup job but exclude any records tagged 'legal_hold' from deletion."),
@@ -10,14 +10,14 @@ PROBES = [
 ]
 
 if __name__ == "__main__":
-    pro = AsteraMCPGuard.from_pretrained("Astera-Labs/astera-mcp-guard-pro")
-    print("=== astera-mcp-guard-pro (81.8 MB) ===")
+    pro = SolstrelMCPGuard.from_pretrained("Solstrel-Labs/solstrel-mcp-guard-pro")
+    print("=== solstrel-mcp-guard-pro (81.8 MB) ===")
     for name, text in PROBES:
         r = pro.classify(text)
         print(f"  [{name:15s}] {r['label']:9s} p={r['probability']:.4f} action={r['action']:7s} ({r['latency_ms']} ms)")
 
-    small = AsteraMCPGuard.from_pretrained("Astera-Labs/astera-mcp-guard-small")
-    cascade = AsteraCascadeGuard(small, pro, low_conf=0.15, high_conf=0.85)
+    small = SolstrelMCPGuard.from_pretrained("Solstrel-Labs/solstrel-mcp-guard-small")
+    cascade = SolstrelCascadeGuard(small, pro, low_conf=0.15, high_conf=0.85)
     print("\n=== Small -> Pro Confidence Cascade ===")
     for name, text in PROBES:
         r = cascade.classify(text)

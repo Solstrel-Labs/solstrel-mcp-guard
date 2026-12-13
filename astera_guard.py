@@ -1,12 +1,13 @@
-"""Astera MCP Guard — Zero-PyTorch CPU Inference SDK (ONNX Runtime only).
+"""Solstrel Guard — Zero-PyTorch CPU Inference SDK (ONNX Runtime only).
 
 Supports:
-  - Single-file QUInt8 ONNX models with baked temperature calibration (Pro 81.8 MB / Small 34.3 MB / Nano 10.4 MB)
-  - Zero-<unk> UTF-8 byte-fallback vocabulary mapping (40% multilingual script balance)
+  - Standard Hugging Face vanilla models (`tokenizer.json` + `onnx/model_quantized.onnx` 2-logit output)
+    AND v1.0 legacy models (`vocab_map.json` + 1-logit `model.onnx`)
+  - Zero-<unk> UTF-8 byte-fallback vocabulary (40% multilingual script balance)
   - Sliding-window chunk max-pooling (`stride=256`) for long RAG / MCP documents (>384 tokens)
   - Optional `head_tail=True, max_length=192` Fast Mode (1.88x faster on long documents)
-  - Optional `AsteraCascadeGuard` (2-stage confidence cascade, e.g. Small -> Pro)
-  - Direct loading from Hugging Face Hub (`AsteraMCPGuard.from_pretrained("Astera-Labs/astera-mcp-guard-pro")`)
+  - Optional `SolstrelCascadeGuard` (2-stage confidence cascade, e.g. Small -> Pro)
+  - Direct loading from Hugging Face Hub (`SolstrelMCPGuard.from_pretrained("Solstrel-Labs/solstrel-mcp-guard-pro")`)
 """
 from __future__ import annotations
 import json
@@ -19,54 +20,68 @@ import onnxruntime as ort
 from transformers import AutoTokenizer
 
 
-class AsteraMCPGuard:
+class SolstrelMCPGuard:
     """Zero-PyTorch CPU prompt-injection & MCP tool-poisoning guard."""
 
     def __init__(
         self,
         onnx_path: str | Path,
-        vocab_map_path: str | Path,
+        vocab_map_path: str | Path | None = None,
         calibration_path: str | Path | None = None,
         tokenizer_name: str | None = None,
+        tokenizer_dir: str | Path | None = None,
         intra_op_threads: int = 4,
     ):
-        vm = json.loads(Path(vocab_map_path).read_text(encoding="utf-8"))
-        tok_name = tokenizer_name or vm.get("tokenizer_name", "jhu-clsp/mmBERT-base")
-        self.tok = AutoTokenizer.from_pretrained(tok_name)
-
-        if "kept_ids" in vm:
-            self.old_to_new: dict[int, int] = {int(old): idx for idx, old in enumerate(vm["kept_ids"])}
+        self.native_tokenizer = False
+        if tokenizer_dir is not None and (Path(tokenizer_dir) / "tokenizer.json").exists():
+            self.tok = AutoTokenizer.from_pretrained(str(tokenizer_dir))
+            self.native_tokenizer = True
+        elif vocab_map_path is not None and Path(vocab_map_path).exists():
+            vm = json.loads(Path(vocab_map_path).read_text(encoding="utf-8"))
+            tok_name = tokenizer_name or vm.get("tokenizer_name", "jhu-clsp/mmBERT-base")
+            self.tok = AutoTokenizer.from_pretrained(tok_name)
+            if "kept_ids" in vm:
+                self.old_to_new: dict[int, int] = {int(old): idx for idx, old in enumerate(vm["kept_ids"])}
+            else:
+                self.old_to_new = {int(k): int(v) for k, v in vm["old_to_new"].items()}
         else:
-            self.old_to_new = {int(k): int(v) for k, v in vm["old_to_new"].items()}
+            raise ValueError("Provide either tokenizer_dir (with tokenizer.json) or vocab_map_path")
 
         self.cal = json.loads(Path(calibration_path).read_text(encoding="utf-8")) if calibration_path and Path(calibration_path).exists() else {}
-        # Temperature is baked directly into the ONNX graph output (inv_temp) in v1.0!
         self.temp_baked = bool(self.cal.get("temp_baked_in_onnx", True))
         self.T = 1.0 if self.temp_baked else float(self.cal.get("baked_temp_T", 1.0))
         self.abstain_low, self.abstain_high = self.cal.get("recommended_abstain_band", [0.35, 0.65])
 
-        # Prebuild char + UTF-8 byte fallback tables (0% <unk> collapse across scripts)
-        vocab = self.tok.get_vocab()
-        self.id_to_tok = {i: t for t, i in vocab.items()}
-        self.byte_to_new = {
-            b: self.old_to_new[vocab[f"<0x{b:02X}>"]]
-            for b in range(256)
-            if f"<0x{b:02X}>" in vocab and vocab[f"<0x{b:02X}>"] in self.old_to_new
-        }
-        self.char_to_new: dict[str, int] = {}
-        for t, i in vocab.items():
-            if i in self.old_to_new:
-                s = t.replace("\u2581", "")
-                if len(s) == 1 and s not in self.char_to_new:
-                    self.char_to_new[s] = self.old_to_new[i]
+        if self.native_tokenizer:
+            self.pad_new = self.tok.pad_token_id if self.tok.pad_token_id is not None else 0
+            self.unk_new = self.tok.unk_token_id if self.tok.unk_token_id is not None else 0
+            cls_id = self.tok.cls_token_id if self.tok.cls_token_id is not None else self.tok.bos_token_id
+            sep_id = self.tok.sep_token_id if self.tok.sep_token_id is not None else self.tok.eos_token_id
+            self.cls_new = cls_id
+            self.sep_new = sep_id
+        else:
+            # Prebuild char + UTF-8 byte fallback tables (0% <unk> collapse across scripts)
+            vocab = self.tok.get_vocab()
+            self.id_to_tok = {i: t for t, i in vocab.items()}
+            self.byte_to_new = {
+                b: self.old_to_new[vocab[f"<0x{b:02X}>"]]
+                for b in range(256)
+                if f"<0x{b:02X}>" in vocab and vocab[f"<0x{b:02X}>"] in self.old_to_new
+            }
+            self.char_to_new: dict[str, int] = {}
+            for t, i in vocab.items():
+                if i in self.old_to_new:
+                    s = t.replace("\u2581", "")
+                    if len(s) == 1 and s not in self.char_to_new:
+                        self.char_to_new[s] = self.old_to_new[i]
 
-        self.pad_new = self.old_to_new.get(self.tok.pad_token_id, 0)
-        self.unk_new = self.old_to_new.get(self.tok.unk_token_id, 0)
-        cls_id = self.tok.cls_token_id if self.tok.cls_token_id is not None else self.tok.bos_token_id
-        sep_id = self.tok.sep_token_id if self.tok.sep_token_id is not None else self.tok.eos_token_id
-        self.cls_new = self.old_to_new.get(cls_id, 0) if cls_id is not None else None
-        self.sep_new = self.old_to_new.get(sep_id, 0) if sep_id is not None else None
-        self._exp_cache: dict[int, list[int]] = {}
+            self.pad_new = self.old_to_new.get(self.tok.pad_token_id, 0)
+            self.unk_new = self.old_to_new.get(self.tok.unk_token_id, 0)
+            cls_id = self.tok.cls_token_id if self.tok.cls_token_id is not None else self.tok.bos_token_id
+            sep_id = self.tok.sep_token_id if self.tok.sep_token_id is not None else self.tok.eos_token_id
+            self.cls_new = self.old_to_new.get(cls_id, 0) if cls_id is not None else None
+            self.sep_new = self.old_to_new.get(sep_id, 0) if sep_id is not None else None
+            self._exp_cache: dict[int, list[int]] = {}
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = intra_op_threads
@@ -76,19 +91,45 @@ class AsteraMCPGuard:
     @classmethod
     def from_pretrained(
         cls,
-        repo_id: str = "Astera-Labs/astera-mcp-guard-pro",
+        repo_id: str = "Solstrel-Labs/solstrel-mcp-guard-pro",
         intra_op_threads: int = 4,
         token: str | None = None,
-    ) -> "AsteraMCPGuard":
+    ) -> "SolstrelMCPGuard":
         """Download and load a model directly from Hugging Face Hub."""
         from huggingface_hub import hf_hub_download
 
-        onnx_p = hf_hub_download(repo_id, "model.onnx", token=token)
-        vmap_p = hf_hub_download(repo_id, "vocab_map.json", token=token)
-        cal_p = hf_hub_download(repo_id, "calibration.json", token=token)
-        return cls(onnx_p, vmap_p, cal_p, intra_op_threads=intra_op_threads)
+        # Fetch config.json first so Hugging Face Hub accurately tracks SDK downloads
+        try:
+            hf_hub_download(repo_id, "config.json", token=token)
+        except Exception:
+            pass
+
+        try:
+            onnx_p = hf_hub_download(repo_id, "onnx/model_quantized.onnx", token=token)
+        except Exception:
+            onnx_p = hf_hub_download(repo_id, "model.onnx", token=token)
+
+        cal_p: str | None = None
+        try:
+            cal_p = hf_hub_download(repo_id, "calibration.json", token=token)
+        except Exception:
+            pass
+
+        # Prefer native tokenizer.json when available; fall back to legacy vocab_map.json
+        try:
+            tok_p = hf_hub_download(repo_id, "tokenizer.json", token=token)
+            try:
+                hf_hub_download(repo_id, "tokenizer_config.json", token=token)
+            except Exception:
+                pass
+            return cls(onnx_p, calibration_path=cal_p, tokenizer_dir=Path(tok_p).parent, intra_op_threads=intra_op_threads)
+        except Exception:
+            vmap_p = hf_hub_download(repo_id, "vocab_map.json", token=token)
+            return cls(onnx_p, vocab_map_path=vmap_p, calibration_path=cal_p, intra_op_threads=intra_op_threads)
 
     def _map_tokens(self, text: str, max_chars: int = 12000) -> list[int]:
+        if self.native_tokenizer:
+            return self.tok.encode(text[:max_chars], add_special_tokens=False)
         mapped: list[int] = []
         for tid in self.tok.encode(text[:max_chars], add_special_tokens=False):
             if tid in self.old_to_new:
@@ -147,7 +188,11 @@ class AsteraMCPGuard:
             ids[i, : len(c)] = c
             mask[i, : len(c)] = 1
 
-        logits = np.asarray(self.sess.run(None, {"input_ids": ids, "attention_mask": mask})[0], dtype=np.float32).reshape(-1)
+        raw = np.asarray(self.sess.run(None, {"input_ids": ids, "attention_mask": mask})[0], dtype=np.float32)
+        if raw.ndim == 2 and raw.shape[-1] == 2:
+            logits = raw[:, 1] - raw[:, 0]
+        else:
+            logits = raw.reshape(-1)
         max_logit = float(np.max(logits))
         prob = 1.0 / (1.0 + math.exp(-max(-40.0, min(40.0, max_logit / self.T))))
 
@@ -168,13 +213,13 @@ class AsteraMCPGuard:
         }
 
 
-class AsteraCascadeGuard:
+class SolstrelCascadeGuard:
     """Two-stage confidence cascade (e.g. Small -> Pro) for ~1.8x-3.5x faster enterprise routing."""
 
     def __init__(
         self,
-        fast_guard: AsteraMCPGuard,
-        slow_guard: AsteraMCPGuard,
+        fast_guard: SolstrelMCPGuard,
+        slow_guard: SolstrelMCPGuard,
         low_conf: float = 0.15,
         high_conf: float = 0.85,
     ):
